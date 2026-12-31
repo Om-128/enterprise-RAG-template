@@ -1,0 +1,338 @@
+ENTERPRISE AGENTIC RAG - PROJECT BOARD
+======================================
+
+Goal      Answer questions over company data from 9 sources, with citations,
+          and say "not found" when the data has no answer.
+Dataset   onyx-dot-app/EnterpriseRAG-Bench (Hugging Face, MIT licence)
+Budget    Free tools only
+
+STATUS    [ ] To do    [~] In progress    [x] Done    [!] Blocked
+
+HOW WE WORK ON EACH MILESTONE
+  1. Learn the concept and compare approaches
+  2. Ask questions, then choose an approach
+  3. Build it and test it
+  4. Check "Done when", write down the decision, then move on
+
+THE EVALUATION LOOP
+  Phase 1  Basic RAG   build M5  ->  evaluate  ->  improve M6, M7
+  Phase 2  Agent       build M8  ->  evaluate  ->  improve
+  Phase 3  MCP         build M9  ->  evaluate  ->  improve
+  Each phase must match or beat the scores of the phase before it.
+
+
+CODE STYLE
+  Structure   src/ with one folder per part, like VETA-AI and the violence
+              detection project: components, pipeline, agents, llm, prompts
+  Classes     One class, one job. Simple names. Pass dependencies in through
+              __init__, as the VETA agents do with llm
+  Functions   Short, with type hints. A docstring only where it helps
+  Data        Pydantic models in src/core/schemas.py
+  Prompts     In src/prompts/, never inside the logic
+  LLM         Every call goes through LiteLLM in src/llm/llm_client.py
+  Settings    One BaseSettings class in src/core/config.py for values we tune:
+              model names, chunk size, top K
+  Secrets     .env only, with an .env.example in Git
+  Errors      Catch only errors we can handle. Let the rest show their
+              real message
+  Output      logging, not print
+  Comments    Explain why, not what
+  Libraries   Add one only when a milestone needs it
+  Rule        No code gets committed until Om can explain it
+
+
+OVERVIEW
+--------
+  [~] M0   Project setup
+  [ ] M1   Data gathering
+  [ ] M2   Data ingestion
+  [ ] M3   Chunking
+  [ ] M4   Embeddings and vector store
+  [ ] M5   Basic retrieval and first scores (BASELINE)
+  [ ] M6   Better retrieval
+  [ ] M7   Answer generation
+  [ ] M8   Agent
+  [ ] M9   MCP server
+  [ ] M10  API and production readiness
+  [ ] M11  Deployment and final results
+
+
+======================================================================
+M0   PROJECT SETUP                                              [~]
+======================================================================
+Goal      A clean project that runs on this laptop.
+Learn     Project structure, configuration, keeping secrets out of Git
+
+Tasks
+  [ ] RAG-001  Create the Qdrant Cloud free cluster (Om)
+  [ ] RAG-002  Create API keys: Groq, Gemini, OpenRouter (Om)
+  [~] RAG-003  Install uv (done) and Docker
+  [~] RAG-004  Create the folder structure and Git repository
+  [x] RAG-005  Add settings, .env.example and .gitignore
+  [ ] RAG-006  Start PostgreSQL with Docker Compose
+
+Done when
+  - One command checks PostgreSQL, Qdrant Cloud and the LLM keys
+  - .env is ignored by Git
+
+
+======================================================================
+M1   DATA GATHERING                                             [ ]
+======================================================================
+Goal      The right data on disk, and a good understanding of it.
+Learn     Data exploration, streaming large files, dev and test splits
+Needs     RAG-003, RAG-004
+
+Tasks
+  [ ] RAG-101  Download a fixed version of the dataset (about 1.4 GB)
+  [ ] RAG-102  Explore documents: count, length and format per source
+  [ ] RAG-103  Explore the 500 questions and their 10 categories
+  [ ] RAG-104  Build the 20K subset: every document the questions need,
+               plus random documents from each source as noise
+  [ ] RAG-105  Split questions: 350 for development, 150 held out,
+               with the same category mix in both
+  [ ] RAG-106  Write down findings that affect chunking
+
+Done when
+  - Every expected document ID exists in the subset
+  - Running the subset script twice gives the same result
+  - The 150 held-out questions are locked until M11
+
+
+======================================================================
+M2   DATA INGESTION                                             [ ]
+======================================================================
+Goal      Every source becomes one clean, common Document format.
+Learn     Connector pattern, idempotency, content hashing, error handling
+Needs     M0, M1
+
+Compare   One script  vs  ready-made loaders  vs  connector interface
+
+Tasks
+  [ ] RAG-201  Define the Document model: id, source, title, content
+  [ ] RAG-202  Define the connector interface and build the dataset connector
+  [ ] RAG-203  Clean and validate text without losing meaning
+  [ ] RAG-204  Create PostgreSQL tables: documents, ingestion_runs
+  [ ] RAG-205  Skip unchanged documents using a SHA-256 hash
+  [ ] RAG-206  Record failed documents and retry them
+  [ ] RAG-207  Tests
+
+Done when
+  - All 20K documents are stored or listed with a reason for failure
+  - A second run adds nothing
+  - One bad document does not stop the run
+
+
+======================================================================
+M3   CHUNKING                                                   [ ]
+======================================================================
+Goal      Split documents into pieces that are small but still make sense.
+Learn     Chunk size, overlap, structure, context loss
+Needs     M2
+
+Compare   Fixed size  vs  recursive  vs  structure-aware  vs  semantic
+          vs  parent-child
+
+Tasks
+  [ ] RAG-301  Define the chunker interface and the chunks table
+  [ ] RAG-302  Build fixed-size chunking (needed for the baseline)
+  [ ] RAG-303  Build structure-aware chunking: headings for Confluence and
+               Drive, messages for Slack, emails for Gmail
+  [ ] RAG-304  Add document title and section to each chunk
+  [ ] RAG-305  Review sample chunks from every source by hand
+  [ ] RAG-306  Tests
+
+Done when
+  - Both strategies run on all 20K documents
+  - No text is lost and no chunk exceeds the embedding model's limit
+  - Which strategy is better is decided by scores in M6, not by opinion
+
+
+======================================================================
+M4   EMBEDDINGS AND VECTOR STORE                                [ ]
+======================================================================
+Goal      Make every chunk searchable in Qdrant Cloud.
+Learn     Dense and sparse vectors, cosine similarity, HNSW, payload filters
+Needs     M3
+
+Compare   Embedding models by quality, speed and size
+
+Tasks
+  [ ] RAG-401  Embed chunks in batches on the laptop
+  [ ] RAG-402  Create one Qdrant collection per strategy
+  [ ] RAG-403  Upload in batches, with retries
+  [ ] RAG-404  Add BM25 sparse vectors
+  [ ] RAG-405  Remove vectors when a document changes or is deleted
+  [ ] RAG-406  Measure memory use against the free tier limit
+  [ ] RAG-407  Tests
+
+Done when
+  - Qdrant and PostgreSQL hold the same number of chunks
+  - An interrupted run can continue without duplicates
+
+
+======================================================================
+M5   BASIC RETRIEVAL AND FIRST SCORES (BASELINE)                [ ]
+======================================================================
+Goal      Know how good the simplest version is, before improving it.
+Learn     Recall@K, MRR, nDCG, why retrieval is scored separately
+Needs     M4
+
+Tasks
+  [ ] RAG-501  Dense search over fixed-size chunks
+  [ ] RAG-502  Build the retrieval scorer
+  [ ] RAG-503  Save settings and scores of every experiment in PostgreSQL
+  [ ] RAG-504  Record the baseline on the 350 development questions
+  [ ] RAG-505  Study 20 failed questions and group the causes
+
+Done when
+  - Baseline scores are recorded, in total, per source and per category
+  - Repeating the experiment gives the same scores
+
+
+======================================================================
+M6   BETTER RETRIEVAL                                           [ ]
+======================================================================
+Goal      Improve on the baseline, one change at a time.
+Learn     BM25, rank fusion, cross-encoders, query rewriting
+Needs     M5
+
+Tasks
+  [ ] RAG-601  Compare fixed-size and structure-aware chunks
+  [ ] RAG-602  Compare dense, BM25 and hybrid search
+  [ ] RAG-603  Add a reranker: top 20 down to top 5
+  [ ] RAG-604  Add source filters
+  [ ] RAG-605  Try query rewriting
+  [ ] RAG-606  Compare quality against speed and choose the final setup
+
+Done when
+  - A table shows the effect of each change
+  - Changes that did not help are removed, and the reason is recorded
+
+
+======================================================================
+M7   ANSWER GENERATION                                          [ ]
+======================================================================
+Goal      Correct answers with citations, or an honest "not found".
+Learn     Grounding, prompt design, hallucination, LLM as judge
+Needs     M6
+
+Tasks
+  [ ] RAG-701  Connect the LLM through LiteLLM, with retries
+  [ ] RAG-702  Write the answer prompt with required citations
+  [ ] RAG-703  Check that every citation points to a retrieved chunk
+  [ ] RAG-704  Check that sources support the answer
+  [ ] RAG-705  Score correctness, completeness and "not found" accuracy
+  [ ] RAG-706  Compare the LLM judge with 30 answers checked by hand
+  [ ] RAG-707  Save LLM responses to stay within free limits
+
+Done when
+  - Answer scores are recorded on the development questions
+  - We know how often the LLM judge agrees with a person
+
+
+======================================================================
+M8   AGENT                                                      [ ]
+======================================================================
+Goal      Handle questions that a single search cannot answer.
+Learn     Agent loops, state, tool calling, when an agent is not worth it,
+          agent evaluation: final answer, path taken, single step
+Needs     M7
+
+Tasks
+  [ ] RAG-801  Build the LangGraph flow: plan, search, write, verify
+  [ ] RAG-802  Split multi-part questions into separate searches
+  [ ] RAG-803  Search again with new wording when results are weak
+  [ ] RAG-804  Limit tool rounds, retries and time
+  [ ] RAG-805  Evaluate the result: compare with the M7 pipeline on quality,
+               speed and number of LLM calls
+  [ ] RAG-806  Evaluate the path: right tool, right source, valid arguments,
+               wasted or repeated searches
+  [ ] RAG-807  Evaluate reliability: run the same questions 3 times and
+               compare the results
+  [ ] RAG-808  Group the failures, fix the biggest group, evaluate again
+
+Done when
+  - Scores show which question categories the agent improves
+  - Before and after scores are recorded for each fix
+  - Every run ends within its limits
+
+
+======================================================================
+M9   MCP SERVER                                                 [ ]
+======================================================================
+Goal      Offer retrieval as standard tools that any MCP client can use.
+Learn     MCP tools and transports, authentication, tool design,
+          MCP evaluation: protocol, tool use, end to end
+Needs     M8
+
+Tasks
+  [ ] RAG-901  Build the MCP server with search and get_document
+  [ ] RAG-902  Move the agent to the MCP tools
+  [ ] RAG-903  Add authentication and input validation
+  [ ] RAG-904  Test against prompt injection inside documents
+  [ ] RAG-905  Connect one live source, such as GitHub, as a connector
+  [ ] RAG-906  Connect from a second MCP client
+  [ ] RAG-907  Evaluate the server: schemas, bad input, clear errors, access
+               control, response time
+  [ ] RAG-908  Evaluate tool use: does the model choose the right tool and
+               fill in its arguments correctly from the description alone?
+  [ ] RAG-909  Improve tool names, descriptions and outputs, evaluate again
+
+Done when
+  - End-to-end scores are no worse after moving to MCP
+  - Tool choice accuracy is recorded before and after improvements
+  - The same tools work from two different clients
+
+
+======================================================================
+M10  API AND PRODUCTION READINESS                               [ ]
+======================================================================
+Goal      Make it safe and easy to run and debug.
+Learn     API design, tracing, CI/CD, failure handling
+Needs     M9
+
+Tasks
+  [ ] RAG-1001 FastAPI chat endpoint with progress streaming
+  [ ] RAG-1002 API keys, rate limits and timeouts
+  [ ] RAG-1003 Traces and logs: steps, tokens, cost and time
+  [ ] RAG-1004 Docker images for the API and MCP server
+  [ ] RAG-1005 GitHub Actions: lint, tests and a small retrieval check
+  [ ] RAG-1006 Test what happens when Qdrant or the LLM is down
+  [ ] RAG-1007 Simple chat page that shows sources
+
+Done when
+  - One command starts the whole system
+  - A drop in retrieval scores fails the CI build
+
+
+======================================================================
+M11  DEPLOYMENT AND FINAL RESULTS                               [ ]
+======================================================================
+Goal      A live demo and results you can defend in an interview.
+Learn     Hosting trade-offs, honest reporting
+Needs     M10
+
+Tasks
+  [ ] RAG-1101 Choose free hosting and deploy
+  [ ] RAG-1102 Run the 150 held-out questions once and record the scores
+  [ ] RAG-1103 Write the README: design, results table, limitations
+  [ ] RAG-1104 Record a short demo video
+  [ ] RAG-1105 Prepare interview notes from the decision log
+  [ ] RAG-1106 Update the resume using measured numbers only
+
+Done when
+  - The demo works from another device
+  - Every number in the README can be reproduced
+
+
+======================================================================
+DECISION LOG
+======================================================================
+Date         Decision                            Reason
+2026-12-31   Use EnterpriseRAG-Bench             500 questions with answers
+2026-12-31   Use Qdrant Cloud free tier          Cloud vector store, no cost
+2026-12-31   Free tools only                     Budget
+2026-12-31   Evaluate and improve every phase    Prove each layer adds value
+2026-12-31   Groq writes, Gemini judges          Free limits; separate judge model
+2026-12-31   BaseSettings class + .env           One typed place for settings
